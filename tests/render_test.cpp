@@ -2,6 +2,7 @@
 //   pitch  <note> <maqam> <tonic> <out.raw>  : render a single note (course detune off) for pitch analysis
 //   demo   <out.wav>                          : render a short musical demo
 //   bench                                     : CPU benchmark
+//   scale                                     : check scale snapping and that no note hangs
 #include "../Source/OudEngine.h"
 #include <chrono>
 #include <cstdio>
@@ -64,6 +65,39 @@ int main (int argc, char** argv)
         const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
         std::printf ("16 voices + tremolo: %.2f%% of one core (10 s audio in %.3f s)\n", secs / 10.0 * 100.0, secs);
         return 0;
+    }
+
+    if (mode == "scale")
+    {
+        int fails = 0;
+        auto check = [&] (bool ok, const char* what) { std::printf ("  %s  %s\n", ok ? "PASS" : "FAIL", what); if (! ok) ++fails; };
+        Params p; p.maqam = 0; p.tonic = 1; p.scale = 7; // C# Minor Natural
+        const int want[12] = { -1, 1, 1, 3, 4, 4, 6, 6, 8, 9, 9, 11 };
+        bool ok = true;
+        for (int n = 1; n < 121; ++n) ok &= OudEngine::snapNote (p, n) == (n / 12) * 12 + want[n % 12];
+        check (ok, "C# Minor Natural snaps to C# D# E F# G# A B");
+        ok = true;
+        for (int s = 0; s < (int) scaleTable().size(); ++s)
+            for (int t = 0; t < 12; ++t)
+                for (int n = 0; n < 128; ++n)
+                {
+                    p.scale = s; p.tonic = t;
+                    const int o = OudEngine::snapNote (p, n);
+                    ok &= OudEngine::inScale (p, o) && o >= 0 && o < 128 && (! OudEngine::inScale (p, n) || o == n);
+                }
+        check (ok, "every scale and root: result is in the scale, scale notes unchanged");
+        p.scale = 7; p.snap = false; check (OudEngine::snapNote (p, 60) == 60, "snap off leaves keys alone"); p.snap = true;
+
+        OudEngine e; e.prepare (sr); p.tonic = 0; p.scale = 1; e.setParams (p);
+        std::vector<float> L (sr / 2), R (sr / 2);
+        auto run = [&] (int halves) { for (int i = 0; i < halves; ++i) e.render (L.data(), R.data(), (int) L.size()); };
+        e.noteOn (60, 0.8f); e.noteOn (61, 0.8f); // both play C
+        check (e.activeVoices() == 1, "two keys on the same scale note share one voice");
+        e.noteOff (61); run (4); check (e.activeVoices() == 1, "note rings while the other key is held");
+        e.noteOff (60); run (4); check (e.activeVoices() == 0, "note stops when both keys are up");
+        e.noteOn (61, 0.8f); p.scale = 0; e.setParams (p); e.noteOff (61); run (4);
+        check (e.activeVoices() == 0, "changing scale while holding a key leaves no hanging note");
+        return fails;
     }
 
     // ---- demo: a short taqsim-like phrase in Rast, then Bayati with tremolo and slides

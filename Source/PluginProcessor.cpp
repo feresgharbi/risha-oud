@@ -23,6 +23,18 @@ juce::StringArray RishaOudProcessor::noteNames()
     return { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
 }
 
+juce::StringArray RishaOudProcessor::rootNames()
+{
+    return { "C", "C#", "D", "D# / Eb", "E", "F", "F#", "G", "G# / Ab", "A", "A# / Bb", "B" };
+}
+
+juce::StringArray RishaOudProcessor::scaleNames()
+{
+    juce::StringArray names;
+    for (auto& s : risha::scaleTable()) names.add (s.name);
+    return names;
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout RishaOudProcessor::createLayout()
 {
     using namespace juce;
@@ -40,7 +52,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RishaOudProcessor::createLay
     };
 
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "maqam", 1 }, "Maqam", maqams, 1));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "tonic", 1 }, "Tonic", noteNames(), 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "tonic", 1 }, "Tonic", rootNames(), 0));
 
     addFloat ("brightness", "Brightness",     0.0f,  1.0f,  0.001f, 0.55f, "");
     addFloat ("pluckPos",   "Pluck Position", 0.05f, 0.5f,  0.001f, 0.16f, "");
@@ -65,6 +77,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout RishaOudProcessor::createLay
                                                            NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f,
                                                            AudioParameterFloatAttributes().withLabel ("ct")));
     }
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "scale", 1 }, "Scale", scaleNames(), 0));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "snap", 1 }, "Snap to Scale", true));
     return layout;
 }
 
@@ -86,6 +100,8 @@ risha::Params RishaOudProcessor::readParams() const
     risha::Params p;
     p.maqam        = (int) raw ("maqam");
     p.tonic        = (int) raw ("tonic");
+    p.scale        = (int) raw ("scale");
+    p.snap         = raw ("snap") > 0.5f;
     p.brightness   = raw ("brightness");
     p.pluckPos     = raw ("pluckPos");
     p.body         = raw ("body");

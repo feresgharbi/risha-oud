@@ -40,6 +40,8 @@ public:
     juce::MidiKeyboardState keyboardState;
 
     static juce::StringArray noteNames();
+    static juce::StringArray rootNames();  // with both sharp and flat spellings
+    static juce::StringArray scaleNames(); // same list as FL Studio
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();

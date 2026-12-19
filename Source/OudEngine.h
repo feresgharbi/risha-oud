@@ -16,6 +16,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <vector>
 
 namespace risha
@@ -48,8 +49,55 @@ inline const std::array<Maqam, 8>& maqamTable()
 }
 
 //==============================================================================
+struct Scale
+{
+    const char* name;
+    uint16_t mask; // bit n set = the note n semitones above the root is in the scale
+};
+
+constexpr uint16_t scaleMask (std::initializer_list<int> degrees)
+{
+    unsigned m = 0;
+    for (int d : degrees) m |= 1u << d;
+    return (uint16_t) m;
+}
+
+// Same names, order and notes as FL Studio's "Typing keyboard to piano" scales.
+inline const std::array<Scale, 23>& scaleTable()
+{
+    static const std::array<Scale, 23> table {{
+        { "Off (all notes)",         0xfff },
+        { "Major",                   scaleMask ({ 0, 2, 4, 5, 7, 9, 11 }) },
+        { "Major Bebop",             scaleMask ({ 0, 2, 4, 5, 7, 8, 9, 11 }) },
+        { "Major Pentatonic",        scaleMask ({ 0, 2, 4, 7, 9 }) },
+        { "Minor Harmonic",          scaleMask ({ 0, 2, 3, 5, 7, 8, 11 }) },
+        { "Minor Hungarian",         scaleMask ({ 0, 2, 3, 6, 7, 8, 11 }) },
+        { "Minor Melodic",           scaleMask ({ 0, 2, 3, 5, 7, 9, 11 }) },
+        { "Minor Natural (Aeolian)", scaleMask ({ 0, 2, 3, 5, 7, 8, 10 }) },
+        { "Minor Neopolitan",        scaleMask ({ 0, 1, 3, 5, 7, 8, 11 }) },
+        { "Minor Pentatonic",        scaleMask ({ 0, 3, 5, 7, 10 }) },
+        { "Other Arabic",            scaleMask ({ 0, 1, 4, 5, 7, 8, 11 }) },
+        { "Other Blues",             scaleMask ({ 0, 3, 5, 6, 7, 10 }) },
+        { "Other Diminished",        scaleMask ({ 0, 2, 3, 5, 6, 8, 9, 11 }) },
+        { "Other Dominant Bebop",    scaleMask ({ 0, 2, 4, 5, 7, 9, 10, 11 }) },
+        { "Other Dorian",            scaleMask ({ 0, 2, 3, 5, 7, 9, 10 }) },
+        { "Other Enigmatic",         scaleMask ({ 0, 1, 4, 6, 8, 10, 11 }) },
+        { "Other Japanese Insen",    scaleMask ({ 0, 1, 5, 7, 10 }) },
+        { "Other Locrian",           scaleMask ({ 0, 1, 3, 5, 6, 8, 10 }) },
+        { "Other Lydian",            scaleMask ({ 0, 2, 4, 6, 7, 9, 11 }) },
+        { "Other Mixolydian",        scaleMask ({ 0, 2, 4, 5, 7, 9, 10 }) },
+        { "Other Neopolitan",        scaleMask ({ 0, 1, 3, 5, 7, 9, 11 }) },
+        { "Other Phrygian",          scaleMask ({ 0, 1, 3, 5, 7, 8, 10 }) },
+        { "Other Whole Tone",        scaleMask ({ 0, 2, 4, 6, 8, 10 }) },
+    }};
+    return table;
+}
+
+//==============================================================================
 struct Params
 {
+    int   scale        = 0;     // index into scaleTable(), built on the tonic
+    bool  snap         = true;  // move keys outside the scale to the nearest scale note
     int   maqam        = 1;     // index into maqamTable()
     int   tonic        = 0;     // 0 = C ... 11 = B
     float fineCents[12] {};     // extra per pitch class (C..B), -100..+100
@@ -301,6 +349,7 @@ public:
         dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0;
         bend = bendTarget = 0; vibPhase = 0; ctrlCountdown = 0;
         roomBuf.assign (8192, 0.0f); roomW = 0;
+        keyMap.fill (-1);
     }
 
     void setParams (const Params& np) { p = np; }
@@ -317,44 +366,44 @@ public:
         return m.cents[deg] + prm.fineCents[((midiNote % 12) + 12) % 12];
     }
 
-    void noteOn (int n, float vel)
+    static bool inScale (const Params& prm, int midiNote)
     {
-        if (vel <= 0.0f) { noteOff (n); return; }
-        const float tgt = tunedPitch (n);
-        float startPitch = tgt;
-        if (p.glideMs > 0.5f && lastHeldNote >= 0)
-            startPitch = lastPitch;
-
-        Voice* v = nullptr;
-        for (auto& vv : voices) if (vv.active && vv.note == n) { v = &vv; break; } // re-pluck same course
-        if (v != nullptr)
-        {
-            v->held = true; v->sustained = false; v->targetPitch = tgt;
-            v->start (n, v->pitch, tgt, vel, p, sr, rng, ++ageCounter);
-        }
-        else
-        {
-            v = findFreeVoice();
-            v->reset();
-            v->start (n, startPitch, tgt, vel, p, sr, rng, ++ageCounter);
-        }
-        v->control (p, sr, 0, bend * p.bendRange, 0.0f, 0.0f, rng); // tune strings immediately
-        lastHeldNote = n; lastPitch = tgt;
+        const auto& s = scaleTable()[(size_t) std::clamp (prm.scale, 0, (int) scaleTable().size() - 1)];
+        return ((s.mask >> (((midiNote - prm.tonic) % 12 + 12) % 12)) & 1) != 0;
     }
 
-    void noteOff (int n)
+    // The note a key plays: the nearest scale note when snap is on (the lower one on a tie)
+    static int snapNote (const Params& prm, int midiNote)
     {
-        for (auto& v : voices)
-            if (v.active && v.note == n && v.held)
-            {
-                v.held = false;
-                v.sustained = sustainPedal;
-            }
-        if (n == lastHeldNote)
+        if (! prm.snap) return midiNote;
+        for (int d = 0; d < 12; ++d)
         {
-            lastHeldNote = -1;
-            for (auto& v : voices) if (v.active && v.held) { lastHeldNote = v.note; break; }
+            if (midiNote - d >= 0   && inScale (prm, midiNote - d)) return midiNote - d;
+            if (midiNote + d <= 127 && inScale (prm, midiNote + d)) return midiNote + d;
         }
+        return midiNote;
+    }
+
+    // Keys remember the note they started, so changing the scale while holding a key
+    // cannot leave a note hanging.
+    void noteOn (int key, float vel)
+    {
+        if (key < 0 || key > 127) return;
+        if (vel <= 0.0f) { noteOff (key); return; }
+        const int n = snapNote (p, key);
+        if (keyMap[(size_t) key] != n) noteOff (key);
+        keyMap[(size_t) key] = n;
+        startNote (n, vel);
+    }
+
+    void noteOff (int key)
+    {
+        if (key < 0 || key > 127) return;
+        const int n = keyMap[(size_t) key];
+        keyMap[(size_t) key] = -1;
+        if (n < 0) return;
+        for (int other : keyMap) if (other == n) return; // another key still holds this note
+        stopNote (n);
     }
 
     void pitchWheel (int value14) { bendTarget = ((float) value14 - 8192.0f) / 8192.0f; }
@@ -378,6 +427,7 @@ public:
             if (hard) v.reset();
         }
         lastHeldNote = -1;
+        keyMap.fill (-1);
     }
 
     // Renders n samples, overwriting L and R
@@ -456,6 +506,45 @@ public:
     }
 
 private:
+    void startNote (int n, float vel)
+    {
+        const float tgt = tunedPitch (n);
+        float startPitch = tgt;
+        if (p.glideMs > 0.5f && lastHeldNote >= 0)
+            startPitch = lastPitch;
+
+        Voice* v = nullptr;
+        for (auto& vv : voices) if (vv.active && vv.note == n) { v = &vv; break; } // re-pluck same course
+        if (v != nullptr)
+        {
+            v->held = true; v->sustained = false; v->targetPitch = tgt;
+            v->start (n, v->pitch, tgt, vel, p, sr, rng, ++ageCounter);
+        }
+        else
+        {
+            v = findFreeVoice();
+            v->reset();
+            v->start (n, startPitch, tgt, vel, p, sr, rng, ++ageCounter);
+        }
+        v->control (p, sr, 0, bend * p.bendRange, 0.0f, 0.0f, rng); // tune strings immediately
+        lastHeldNote = n; lastPitch = tgt;
+    }
+
+    void stopNote (int n)
+    {
+        for (auto& v : voices)
+            if (v.active && v.note == n && v.held)
+            {
+                v.held = false;
+                v.sustained = sustainPedal;
+            }
+        if (n == lastHeldNote)
+        {
+            lastHeldNote = -1;
+            for (auto& v : voices) if (v.active && v.held) { lastHeldNote = v.note; break; }
+        }
+    }
+
     Voice* findFreeVoice()
     {
         for (auto& v : voices) if (! v.active) return &v;
@@ -479,6 +568,7 @@ private:
     float bend = 0, bendTarget = 0, modWheel = 0, vibPhase = 0;
     bool sustainPedal = false;
     int ctrlCountdown = 0, lastHeldNote = -1;
+    std::array<int, 128> keyMap = [] { std::array<int, 128> m {}; m.fill (-1); return m; }(); // key -> sounding note
     float lastPitch = 60.0f;
     uint64_t ageCounter = 0;
 };

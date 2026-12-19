@@ -22,6 +22,9 @@ OudLookAndFeel::OudLookAndFeel()
     setColour (ComboBox::outlineColourId, brass.withAlpha (0.6f));
     setColour (ComboBox::textColourId, cream);
     setColour (ComboBox::arrowColourId, brass);
+    setColour (ToggleButton::textColourId, cream);
+    setColour (ToggleButton::tickColourId, brass);
+    setColour (ToggleButton::tickDisabledColourId, muted);
     setColour (PopupMenu::backgroundColourId, woodDark);
     setColour (PopupMenu::textColourId, cream);
     setColour (PopupMenu::highlightedBackgroundColourId, brass.withAlpha (0.35f));
@@ -103,6 +106,21 @@ void MaqamKeyboard::refresh()
     repaint();
 }
 
+void MaqamKeyboard::drawScaleMark (Graphics& g, int note, Rectangle<float> area, bool black)
+{
+    if (params.scale == 0) return;
+    if (risha::OudEngine::inScale (params, note))
+    {
+        g.setColour (OudLookAndFeel::brass);
+        g.fillRect (area.reduced (2.0f, 0.0f).removeFromBottom (4.0f));
+    }
+    else // fade keys outside the scale
+    {
+        g.setColour (black ? Colour (0xff8d8074) : OudLookAndFeel::wood.withAlpha (0.45f));
+        g.fillRect (area.reduced (1.0f, 0.0f));
+    }
+}
+
 void MaqamKeyboard::drawBadge (Graphics& g, int note, Rectangle<float> area, bool black)
 {
     const float cents = risha::OudEngine::centsOffset (params, note);
@@ -122,12 +140,14 @@ void MaqamKeyboard::drawWhiteNote (int note, Graphics& g, Rectangle<float> area,
                                    Colour lineColour, Colour textColour)
 {
     MidiKeyboardComponent::drawWhiteNote (note, g, area, isDown, isOver, lineColour, textColour);
+    drawScaleMark (g, note, area, false);
     drawBadge (g, note, area, false);
 }
 
 void MaqamKeyboard::drawBlackNote (int note, Graphics& g, Rectangle<float> area, bool isDown, bool isOver, Colour fill)
 {
     MidiKeyboardComponent::drawBlackNote (note, g, area, isDown, isOver, fill);
+    drawScaleMark (g, note, area, true);
     drawBadge (g, note, area, true);
 }
 
@@ -151,9 +171,14 @@ RishaOudEditor::RishaOudEditor (RishaOudProcessor& p)
     StringArray maqams;
     for (auto& m : risha::maqamTable()) maqams.add (m.name);
     setupCombo (maqamBox, maqamLabel, "MAQAM", maqams, "maqam", maqamAtt);
-    setupCombo (tonicBox, tonicLabel, "TONIC", RishaOudProcessor::noteNames(), "tonic", tonicAtt);
+    setupCombo (tonicBox, tonicLabel, "ROOT / TONIC", RishaOudProcessor::rootNames(), "tonic", tonicAtt);
+    setupCombo (scaleBox, scaleLabel, "SCALE", RishaOudProcessor::scaleNames(), "scale", scaleAtt);
+    scaleBox.setTooltip ("The same scales as FL Studio's typing keyboard menu. Pick the same scale and root in both.");
+    snapButton.setTooltip ("On: keys outside the scale play the nearest scale note. Off: the scale is only shown on the keyboard.");
+    addAndMakeVisible (snapButton);
+    snapAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "snap", snapButton);
     maqamBox.setTooltip ("Scale tuning. Keys that are moved off the piano grid are marked on the keyboard.");
-    tonicBox.setTooltip ("The key the maqam starts on. Use the traditional tonic, or move it to transpose the maqam.");
+    tonicBox.setTooltip ("The note the scale and the maqam start on. Use the traditional tonic, or move it to transpose.");
 
     infoLabel.setFont (FontOptions (12.5f));
     infoLabel.setColour (Label::textColourId, OudLookAndFeel::muted);
@@ -236,7 +261,7 @@ void RishaOudEditor::timerCallback()
 {
     const auto p = proc.readParams();
     String sig;
-    sig << p.maqam << ":" << p.tonic;
+    sig << p.maqam << ":" << p.tonic << ":" << p.scale;
     for (float f : p.fineCents) sig << ":" << (int) f;
     if (sig != lastTuningSig)
     {
@@ -306,10 +331,10 @@ void RishaOudEditor::paint (Graphics& g)
     drawRosette (g, { 44.0f, 40.0f }, 26.0f);
     g.setColour (OudLookAndFeel::cream);
     g.setFont (FontOptions (28.0f, Font::bold));
-    g.drawText ("RISHA OUD", 82, 12, 260, 34, Justification::centredLeft);
+    g.drawText ("RISHA OUD", 82, 12, 250, 34, Justification::centredLeft);
     g.setColour (OudLookAndFeel::muted);
     g.setFont (FontOptions (12.5f));
-    g.drawText ("Physically modelled oud with maqam tuning", 84, 44, 300, 18, Justification::centredLeft);
+    g.drawText ("Physically modelled oud with maqam tuning", 84, 44, 270, 18, Justification::centredLeft);
 
     drawPanel (g, toneArea, "TONE");
     drawPanel (g, stringArea, "STRINGS");
@@ -338,12 +363,18 @@ void RishaOudEditor::resized()
     auto tonicCol = hdr.removeFromRight (110);
     hdr.removeFromRight (10);
     auto maqamCol = hdr.removeFromRight (230);
+    hdr.removeFromRight (10);
+    auto scaleCol = hdr.removeFromRight (190);
+    scaleLabel.setBounds (scaleCol.removeFromTop (20));
+    scaleBox.setBounds (scaleCol.removeFromTop (30));
     maqamLabel.setBounds (maqamCol.removeFromTop (20));
     maqamBox.setBounds (maqamCol.removeFromTop (30));
     tonicLabel.setBounds (tonicCol.removeFromTop (20));
     tonicBox.setBounds (tonicCol.removeFromTop (30));
 
-    infoLabel.setBounds (r.removeFromTop (22).withTrimmedLeft (4));
+    auto infoRow = r.removeFromTop (22);
+    snapButton.setBounds (infoRow.removeFromRight (130));
+    infoLabel.setBounds (infoRow.withTrimmedLeft (4));
     r.removeFromTop (6);
 
     auto row1 = r.removeFromTop (160);

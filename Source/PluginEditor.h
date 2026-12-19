@@ -30,6 +30,7 @@ protected:
                         juce::Colour noteFillColour) override;
 
 private:
+    void drawScaleMark (juce::Graphics&, int note, juce::Rectangle<float> area, bool black);
     void drawBadge (juce::Graphics&, int note, juce::Rectangle<float> area, bool black);
     RishaOudProcessor& proc;
     risha::Params params;
@@ -64,9 +65,11 @@ private:
     OudLookAndFeel lnf;
     juce::TooltipWindow tooltips { this, 600 };
 
-    juce::ComboBox maqamBox, tonicBox;
-    juce::Label maqamLabel, tonicLabel, infoLabel;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> maqamAtt, tonicAtt;
+    juce::ComboBox maqamBox, tonicBox, scaleBox;
+    juce::ToggleButton snapButton { "Snap to scale" };
+    juce::Label maqamLabel, tonicLabel, scaleLabel, infoLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> maqamAtt, tonicAtt, scaleAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> snapAtt;
 
     std::vector<std::unique_ptr<Knob>> knobs;
     Knob *kBright {}, *kPluck {}, *kBody {}, *kWidth {}, *kSustain {}, *kRelease {}, *kDetune {}, *kStrum {},
