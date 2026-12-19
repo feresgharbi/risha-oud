@@ -1,0 +1,50 @@
+name: Build Risha Oud
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+          - os: macos-latest
+            name: macOS
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Collect files (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p out
+          cp -r "build/RishaOud_artefacts/Release/VST3/Risha Oud.vst3" out/
+          cp "build/RishaOud_artefacts/Release/Standalone/Risha Oud.exe" out/ || true
+          cp README.md out/
+
+      - name: Collect files (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out
+          cp -R "build/RishaOud_artefacts/Release/VST3/Risha Oud.vst3" out/
+          cp -R "build/RishaOud_artefacts/Release/AU/Risha Oud.component" out/
+          cp -R "build/RishaOud_artefacts/Release/Standalone/Risha Oud.app" out/
+          # ad-hoc signature so Apple Silicon will load the plugin
+          codesign --force --deep -s - "out/Risha Oud.vst3" "out/Risha Oud.component" "out/Risha Oud.app"
+          cp README.md out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RishaOud-${{ matrix.name }}
+          path: out
